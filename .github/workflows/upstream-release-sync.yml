@@ -335,7 +335,7 @@ jobs:
 
       - name: No new upstream release
         if: steps.check.outputs.changed != 'true'
-        run: echo "No new upstream release. No changes or releases were made."
+        run: echo "The interval elapsed, but no newer upstream release was available. No APKs were rebuilt."
 
       - name: Record successful 31-day check
         if: success()
@@ -347,11 +347,12 @@ jobs:
           STATE_PATH=".github/last-upstream-sync"
           STATE_URL="repos/$GITHUB_REPOSITORY/contents/$STATE_PATH"
           STATE_SHA=$(gh api "$STATE_URL?ref=automation-state" --jq '.sha')
-          NOW_EPOCH=$(date -u +%s)
-          CONTENT=$(printf '%s\n' "$NOW_EPOCH" | base64 -w 0)
+          RUN_STARTED_AT=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.run_started_at')
+          RUN_STARTED_EPOCH=$(date -u -d "$RUN_STARTED_AT" +%s)
+          CONTENT=$(printf '%s\n' "$RUN_STARTED_EPOCH" | base64 -w 0)
           gh api --method PUT "$STATE_URL" \
             -f message="chore: record successful 31-day upstream check" \
             -f content="$CONTENT" \
             -f branch="automation-state" \
             -f sha="$STATE_SHA" >/dev/null
-          echo "Recorded successful check at $(date -u -d "@$NOW_EPOCH" +%Y-%m-%dT%H:%M:%SZ)."
+          echo "Recorded successful check start at $RUN_STARTED_AT."
