@@ -2,7 +2,7 @@ name: Upstream release sync and rebuild
 
 on:
   schedule:
-    - cron: '0 3 * * 0'
+    - cron: '0 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -39,8 +39,17 @@ jobs:
 
       - name: Check for a newer upstream release
         id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          LAST_SYNC_EPOCH=$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/last-upstream-sync?ref=automation-state" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null || echo "0")
+          NOW_EPOCH=$(date -u +%s)
+          if [[ "$LAST_SYNC_EPOCH" =~ ^[0-9]+$ ]] && [ "$((NOW_EPOCH - LAST_SYNC_EPOCH))" -lt 2678400 ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "The 31-day interval has not elapsed. Skipping upstream synchronization and APK builds."
+            exit 0
+          fi
           LATEST=$(curl -fsSL https://api.github.com/repos/2dust/v2rayNG/releases?per_page=100 \
             | jq -r '[.[] | select(.draft == false)][0].tag_name // empty')
           CURRENT=$(cat .github/upstream-version 2>/dev/null || echo "2.4.0")
@@ -327,3 +336,22 @@ jobs:
       - name: No new upstream release
         if: steps.check.outputs.changed != 'true'
         run: echo "No new upstream release. No changes or releases were made."
+
+      - name: Record successful 31-day check
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          STATE_PATH=".github/last-upstream-sync"
+          STATE_URL="repos/$GITHUB_REPOSITORY/contents/$STATE_PATH"
+          STATE_SHA=$(gh api "$STATE_URL?ref=automation-state" --jq '.sha')
+          NOW_EPOCH=$(date -u +%s)
+          CONTENT=$(printf '%s\n' "$NOW_EPOCH" | base64 -w 0)
+          gh api --method PUT "$STATE_URL" \
+            -f message="chore: record successful 31-day upstream check" \
+            -f content="$CONTENT" \
+            -f branch="automation-state" \
+            -f sha="$STATE_SHA" >/dev/null
+          echo "Recorded successful check at $(date -u -d "@$NOW_EPOCH" +%Y-%m-%dT%H:%M:%SZ)."
